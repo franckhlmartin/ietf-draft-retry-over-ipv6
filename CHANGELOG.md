@@ -28,7 +28,8 @@ Formatting-only edits are omitted unless they affect published semantics.
 - **IANA (#6):** Register `Retry-Over-IPv6` as Structured Fields Item
   (Boolean); fix Problem Type table to RFC 9457 fields; use
   `https://iana.org/assignments/http-problem-types#ipv4-unavailable` instead
-  of a `urn:ietf:params:problem:` URI.
+  of a `urn:ietf:params:problem:` URI. Clarify Item vs bare `sf-boolean`:
+  parse as Item, ignore unrecognized parameters, do not string-match `?1`.
 
 ## [draft-martin-retry-over-ipv6-05] - 2026-10-05
 
