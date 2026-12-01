@@ -7,7 +7,7 @@ workgroup = "HTTP Working Group"
 keyword = ["IPv6", "IPv4", "HTTP", "retry", "dual-stack", "Happy Eyeballs"]
 consensus = true
 
-date = 2026-11-16
+date = 2026-11-25
 
 [seriesInfo]
 name = "Internet-Draft"
@@ -486,24 +486,42 @@ retry the same request over IPv6.
 
 ### Syntax
 
-The field value is a Boolean (see [@!RFC9651]):
-
 ~~~ abnf
-Retry-Over-IPv6 = "Retry-Over-IPv6" OWS ":" OWS boolean
-boolean         = "?0" / "?1"
+Retry-Over-IPv6 = sf-boolean parameters
 ~~~
 
-On IPv4-unavailability responses defined by this document, the value **MUST**
-be `?1`. Ordinary `503` responses that indicate overload or maintenance affecting
-all address families MUST NOT include `Retry-Over-IPv6: ?1`.
+`sf-boolean` and `parameters` are defined in [@!RFC9651]. The production is a
+Structured Fields **Item** ([@!RFC9651], Section 3.3) whose **bare item** is
+constrained to Boolean ([@!RFC9651], Section 3.3.6); it is not a bare Boolean
+field type. This document defines no parameters for the Item. Senders conforming
+to this document serialize Boolean true with empty parameters (wire form `?1`).
+
+Recipients parse the field with a Structured Fields parser as an Item; they
+MUST NOT treat the field as present for the purposes of this specification based
+on exact string matching against `?1` alone (for example, `?1;ext=1` is a valid
+Item whose bare item is Boolean true).
+
+On IPv4-unavailability responses defined by this document, senders MUST serialize
+an Item whose bare item is Boolean true (`?1`). Ordinary `503` responses that
+indicate overload or maintenance affecting all address families MUST NOT include
+`Retry-Over-IPv6` with a bare item of Boolean true.
+
+If parsing fails, or the bare item is not a Boolean, recipients ignore the field
+for the purposes of this specification (see Section 4.2 of [@!RFC9651]). If the
+bare item is Boolean true, recipients MUST ignore unrecognized parameters
+(Section 3.1.2 of [@!RFC9651]) and MUST NOT treat their presence as an error.
+If the bare item is Boolean false (`?0`), recipients MUST NOT treat the response
+as an IPv4-unavailability signal under this document.
+
+Wire examples in this document use the HTTP field form `Retry-Over-IPv6: ?1`.
 
 ### Semantics
 
-When a client receives `Retry-Over-IPv6: ?1`, it SHOULD retry the same request
-to the same target URI using IPv6 transport if IPv6 connectivity is available,
-but only if the response was received on an IPv4 connection. If the client
-already used IPv6 for that attempt, it MUST NOT retry solely because of this
-header field.
+When a client receives `Retry-Over-IPv6` whose bare item is Boolean true, it
+SHOULD retry the same request to the same target URI using IPv6 transport if
+IPv6 connectivity is available, but only if the response was received on an IPv4
+connection. If the client already used IPv6 for that attempt, it MUST NOT retry
+solely because of this header field.
 
 The header field conveys intent only. It does not guarantee that a retry over
 IPv6 will succeed.
@@ -885,7 +903,7 @@ URI registered for IPv4 unavailability (see (#iana-considerations)):
 
 ~~~ json
 {
-  "type": "urn:ietf:params:problem:ipv4-unavailable",
+  "type": "https://iana.org/assignments/http-problem-types#ipv4-unavailable",
   "title": "IPv4 Unavailable",
   "status": 503,
   "detail": "IPv4 unavailable until 2026-06-07T00:00:00Z.",
@@ -1338,21 +1356,30 @@ IANA is requested to make the following registrations.
 In the "Hypertext Transfer Protocol (HTTP) Field Name Registry"
 (<https://www.iana.org/assignments/http-fields/>):
 
-Field Name | Status | Struct | Reference
------------|--------|--------|----------
-Retry-Over-IPv6 | permanent | - | This document
-IPv4-Unavailable-Until | permanent | - | This document
+Field Name | Status | Structured Type | Reference
+-----------|--------|-----------------|----------
+Retry-Over-IPv6 | permanent | Item | This document, (#retry-over-ipv6)
+IPv4-Unavailable-Until | permanent | - | This document, (#ipv4-unavailable-until)
 Retry-Over-IPv6-Token | permanent | - | This document
-Retry-Over-IPv6-Recovery | permanent | - | This document
+Retry-Over-IPv6-Recovery | permanent | - | This document, (#retry-over-ipv6-recovery)
+
+`Retry-Over-IPv6` is registered as a Structured Fields Item containing a
+Boolean ([@!RFC9651]). The other fields in this table are not Structured Fields.
 
 ## Problem Type
 
-This document registers the following Problem Details type under the registry
-established by [@!RFC9457]:
+This document registers the following problem type in the "HTTP Problem Types"
+registry established by [@!RFC9457]:
 
-Type URI | Description | Reference
----------|-------------|----------
-`urn:ietf:params:problem:ipv4-unavailable` | Planned IPv4 unavailability; retry over IPv6 when `Retry-Over-IPv6: ?1` is present | This document
+Type URI | Title | Recommended HTTP Status Code | Reference
+---------|-------|------------------------------|----------
+`https://iana.org/assignments/http-problem-types#ipv4-unavailable` | IPv4 Unavailable | 503 | This document, (#response-body)
+
+This Type URI follows the IANA HTTP Problem Types URI convention in
+[@!RFC9457] and does not require a separate `urn:ietf:params:problem:`
+namespace registration. The registered type indicates planned IPv4
+unavailability; aware clients still key retry behavior on
+`Retry-Over-IPv6: ?1`, not on the problem type alone.
 
 This document does **not** register a new HTTP status code.
 
