@@ -9,10 +9,11 @@ Formatting-only edits are omitted unless they affect published semantics.
 
 ## [Unreleased]
 
+## [draft-martin-retry-over-ipv6-06] - 2026-12-02
+
 - **Happy Eyeballs:** Informative note that modest server-side IPv4 path
   friction outside planned outage windows is optional dual-stack practice; it
   does not replace `503` + `Retry-Over-IPv6` and is not the client HE delay.
-- **Build:** document date 2026-12-01 (clear idnits `DOC_DATE_IN_PAST`).
 - **Recovery header (#2):** `Retry-Over-IPv6-Recovery` marks the IPv6 retry
   attempt (request header sent before the response); success is inferred from
   the response/status join. Align MUST/SHOULD; fix soft-failure example that
@@ -37,6 +38,12 @@ Formatting-only edits are omitted unless they affect published semantics.
   Client/Server Requirements; leave Application Protocol Considerations
   informative; move Design Alternatives to an appendix after Examples.
 - **Acknowledgments:** Add Sulabh Soneji.
+- **Docs (#10):** NGINX/Apache examples default to HTML `Accept` gating on the
+  public Internet; controlled environments may still signal all IPv4 requests.
+- **Docs (#9):** Verification notes for `curl -6` IPv4-mapped peers, HE race
+  diagnosis (`--trace-time` / `time_connect`), and `scripts/happy.py`.
+- **Build:** document date 2026-12-02.
+- Version bump to `-06`.
 
 ## [draft-martin-retry-over-ipv6-05] - 2026-10-05
 
