@@ -56,6 +56,17 @@ map $request_method $ipv4_outage_method_ok {
     # Omit POST/PATCH unless the application deduplicates retries.
 }
 
+# Public Internet default: signal only when Accept includes text/html
+# (human-facing documents). Subresources (image/*, scripts, fonts) stay on
+# IPv4 so webmail and similar non-interactive clients do not see a silent
+# broken asset. Draft: Content Type and Subresources.
+# Controlled / measurement drills: set $ipv4_outage_html_only to 0 (below)
+# so every method-ok IPv4 request gets the signal.
+map $http_accept $ipv4_outage_accept_html {
+    default         0;
+    "~*text/html"   1;
+}
+
 log_format ipv6_recovery '$remote_addr [$time_local] "$request" '
                          'status=$status '
                          'recovery="$http_retry_over_ipv6_recovery" '
@@ -73,6 +84,10 @@ server {
     # http2 on;  # if enabled, emit the same signal on every IPv4 connection
 
     server_name example.com;
+
+    # 1 = public HTML-oriented signaling (default); 0 = signal all IPv4
+    # requests that pass the method gate (operator-controlled measurement).
+    set $ipv4_outage_html_only 1;
 
     # Optional: short-lived opaque token (nginx $request_id when available).
     # Quote per draft: Retry-Over-IPv6-Token is a quoted-string.
@@ -94,6 +109,11 @@ server {
             break;
         }
         if ($ipv4_outage_method_ok = 0) {
+            break;
+        }
+        # Skip HTML Accept gate when html_only is 0 (controlled full-site).
+        set $ipv4_outage_doc_gate "$ipv4_outage_html_only$ipv4_outage_accept_html";
+        if ($ipv4_outage_doc_gate = "10") {
             break;
         }
 
@@ -145,6 +165,9 @@ server {
     listen 443 ssl;
     server_name example.com;
 
+    # Public default: HTML Accept only. Set to 0 for full-site measurement.
+    set $ipv4_outage_html_only 1;
+
     set $retry_token '"$request_id"';
     set $ipv4_until "Sun, 07 Jun 2026 00:00:00 GMT";
 
@@ -157,6 +180,13 @@ server {
         if ($request_method !~ ^(GET|HEAD|OPTIONS|PUT|DELETE)$) {
             return 405;
             # Or proxy to origin without the signal if POST must still work on IPv4.
+        }
+        # Public HTML-only: non-HTML Accept is served normally (same upstream as IPv6).
+        # Controlled full-site: set $ipv4_outage_html_only 0 so this never matches "10".
+        set $ipv4_outage_doc_gate "$ipv4_outage_html_only$ipv4_outage_accept_html";
+        if ($ipv4_outage_doc_gate = "10") {
+            proxy_pass http://127.0.0.1:8080;
+            break;
         }
         default_type application/problem+json;
         add_header Retry-Over-IPv6 "?1" always;
@@ -171,6 +201,8 @@ server {
 Enable or disable the IPv4 outage by commenting out the IPv4 `server` block,
 removing the IPv4 `listen`, toggling `$ipv4_outage_manual`, or relying on the
 day-6 `$ipv4_outage_day6` map (no reload needed when the calendar rolls).
+For public sites keep `$ipv4_outage_html_only 1`; set it to `0` only when you
+intentionally want every IPv4 request (including subresources) to get the signal.
 
 ## 4. Calendar schedule and timed windows
 

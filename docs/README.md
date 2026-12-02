@@ -156,6 +156,7 @@ alone is ambiguous with overload; the header is required for this signal. Do
 | Body | Human-readable and/or Problem Details (`application/problem+json`) with type `https://iana.org/assignments/http-problem-types#ipv4-unavailable` |
 | Loopback | **MAY** skip signaling for `127.0.0.0/8` (health checks) |
 | Methods | Prefer idempotent methods; avoid `POST` without app-level deduplication |
+| Content scope | **Public Internet:** prefer human-facing HTML (for example `Accept` includes `text/html`); leave typical subresources (images, scripts, fonts) on IPv4 so non-interactive clients do not see a silent broken asset. **Controlled environments:** MAY signal all IPv4 requests for measurement |
 | IPv6 path | Do **not** send this signal on IPv6; serve normally |
 | Recovery | Log `Retry-Over-IPv6-Recovery`; do **not** change the response based on it |
 
