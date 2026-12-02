@@ -614,6 +614,12 @@ connection; handling it --- including whether to retry over the other address
 family --- is **outside** the Happy Eyeballs connection-race algorithm and is
 left to the HTTP client or application.
 
+Outside planned IPv4-unavailability windows, operators may apply a modest
+server-side IPv4 path delay or similar friction so dual-stack clients are more
+likely to complete over IPv6. That technique does not replace `503` with
+`Retry-Over-IPv6: ?1`, and it is distinct from the client Happy Eyeballs
+connection-attempt delay.
+
 Implications for this document:
 
 * If IPv6 completes the transport handshake and delivers a successful HTTP
