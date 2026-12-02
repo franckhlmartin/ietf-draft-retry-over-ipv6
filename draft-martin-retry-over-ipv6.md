@@ -12,7 +12,9 @@ date = 2026-12-02
 [seriesInfo]
 name = "Internet-Draft"
 value = "draft-martin-retry-over-ipv6-06"
-stream = "IETF"
+# Intended RFC category (mmark → rfc@category="std"). Do not set stream here:
+# seriesInfo@stream is deprecated, and Datatracker has no stream yet for this
+# individual I-D (fix-mmark-xml strips rfc@submissionType for the same reason).
 status = "standard"
 
 [[author]]
@@ -815,7 +817,8 @@ URI registered for IPv4 unavailability (see (#iana-considerations)):
 
 ~~~ json
 {
-  "type": "https://iana.org/assignments/http-problem-types#ipv4-unavailable",
+  "type":
+  "https://iana.org/assignments/http-problem-types#ipv4-unavailable",
   "title": "IPv4 Unavailable",
   "status": 503,
   "detail": "IPv4 unavailable until 2026-06-07T00:00:00Z.",
