@@ -9,6 +9,9 @@ Formatting-only edits are omitted unless they affect published semantics.
 
 ## [Unreleased]
 
+- **Happy Eyeballs:** Informative note that modest server-side IPv4 path
+  friction outside planned outage windows is optional dual-stack practice; it
+  does not replace `503` + `Retry-Over-IPv6` and is not the client HE delay.
 - **Build:** document date 2026-12-01 (clear idnits `DOC_DATE_IN_PAST`).
 - **Recovery header (#2):** `Retry-Over-IPv6-Recovery` marks the IPv6 retry
   attempt (request header sent before the response); success is inferred from
