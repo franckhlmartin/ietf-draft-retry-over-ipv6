@@ -12,7 +12,9 @@ date = 2026-12-02
 [seriesInfo]
 name = "Internet-Draft"
 value = "draft-martin-retry-over-ipv6-06"
-stream = "IETF"
+# Intended RFC category (mmark → rfc@category="std"). Do not set stream here:
+# seriesInfo@stream is deprecated, and Datatracker has no stream yet for this
+# individual I-D (fix-mmark-xml strips rfc@submissionType for the same reason).
 status = "standard"
 
 [[author]]
@@ -641,14 +643,13 @@ Implications for this document:
 #### Happy Eyeballs Specification Versions
 
 All published Happy Eyeballs specifications operate at connection establishment
-only. [@!RFC6555] defined the original dual-stack racing algorithm; [@!RFC8305]
-obsoletes it with parallel `A` and `AAAA` queries, address interleaving, a
-Connection Attempt Delay (recommended 250 ms), and caching of the successful
-address family (Section 5.2). Work on a Version 3 algorithm adds SVCB/HTTPS
-resource records and QUIC/TCP interleaving ([@?HEV3]) but still does not define
-HTTP status handling. None of these specifications treats an HTTP 4xx or 5xx
-response on one established connection as failure for other parallel connection
-attempts (Section 9.2 of [@!RFC8305]).
+only. [@!RFC8305] (which obsoletes RFC 6555) defines parallel `A` and `AAAA`
+queries, address interleaving, a Connection Attempt Delay (recommended 250 ms),
+and caching of the successful address family (Section 5.2). Work on a Version 3
+algorithm adds SVCB/HTTPS resource records and QUIC/TCP interleaving ([@?HEV3])
+but still does not define HTTP status handling. None of these specifications
+treats an HTTP 4xx or 5xx response on one established connection as failure for
+other parallel connection attempts (Section 9.2 of [@!RFC8305]).
 
 Typical outcomes when IPv4 returns `503` with `Retry-Over-IPv6: ?1` during a Happy Eyeballs race:
 
@@ -815,7 +816,8 @@ URI registered for IPv4 unavailability (see (#iana-considerations)):
 
 ~~~ json
 {
-  "type": "https://iana.org/assignments/http-problem-types#ipv4-unavailable",
+  "type":
+  "https://iana.org/assignments/http-problem-types#ipv4-unavailable",
   "title": "IPv4 Unavailable",
   "status": 503,
   "detail": "IPv4 unavailable until 2026-06-07T00:00:00Z.",
@@ -926,7 +928,7 @@ recovery is not known until the response (if any) is received.
 Clients on translated IPv4 paths (for example NAT64/464XLAT) might not be able
 to initiate a native IPv6 retry even when dual-stack is reported at the API
 layer. Implementations SHOULD present the response body explanation to the user;
-operators SHOULD not assume all "IPv4" clients can switch address families.
+operators SHOULD NOT assume all "IPv4" clients can switch address families.
 
 ## HTTP Versions {#http-versions}
 
