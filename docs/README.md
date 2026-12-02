@@ -280,19 +280,26 @@ race; curl and browsers do not retry over IPv6 on this signal today. curl gives
 IPv6 about a **200 ms** head start; if IPv6 has not connected by then, IPv4 may
 win even when IPv6 would eventually work.
 
-To watch the race on a dual-stack URL:
+To watch the race on a dual-stack URL (strongest curl-only evidence of what
+actually connected):
 
 ```bash
 # Timestamped connect attempts: IPv6 first, then IPv4 ~200 ms later if needed
 curl -v --trace-time -o /dev/null -s https://example.com/
+```
 
-# Compare connect times per family (force one address family at a time)
+Coarse per-family timing (separate transfers; each `time_connect` includes DNS
+and does **not** reproduce the concurrent Happy Eyeballs race):
+
+```bash
 curl -6 -so /dev/null -w 'ipv6 time_connect=%{time_connect}\n' https://example.com/
 curl -4 -so /dev/null -w 'ipv4 time_connect=%{time_connect}\n' https://example.com/
 ```
 
-If `time_connect` over IPv6 is slower than IPv4 by more than the client’s IPv6
-head-start, seeing the IPv4 `503` + `Retry-Over-IPv6` path is expected.
+If IPv6 `time_connect` is slower than IPv4 by more than the client’s IPv6
+head-start, that difference **may help explain** why IPv4 was selected. Prefer
+the dual-stack `--trace-time` trace above, or `happy.py` below, as stronger
+evidence of actual connection behavior.
 
 ### Dual-stack connect times (`scripts/happy.py`)
 
@@ -318,7 +325,8 @@ python3 scripts/happy.py -acs --dns-detail -p 443 ipv6forum.com
 ```
 
 Keep the `curl -4` / `curl -6` checks above for the HTTP signal itself; use
-`--trace-time` / `time_connect` / `happy.py` when diagnosing why HE picked IPv4.
+`--trace-time` or `happy.py` when diagnosing why HE picked IPv4 (treat separate
+`time_connect` runs as a coarse hint only).
 
 ## Operational checklist
 
