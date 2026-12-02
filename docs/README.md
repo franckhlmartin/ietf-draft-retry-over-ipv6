@@ -240,25 +240,72 @@ deployment guidance).
 # Expect 503 + Retry-Over-IPv6 on IPv4:
 curl -4 -sD- https://example.com/ -o /dev/null
 
-# Expect normal success on IPv6 (no Retry-Over-IPv6):
-curl -6 -sD- https://example.com/ -o /dev/null
+# Expect normal success on IPv6 (no Retry-Over-IPv6).
+# -w prints the connected peer so you can confirm native IPv6 (see caveat below):
+curl -6 -sD- https://example.com/ -o /dev/null \
+  -w 'remote_ip=%{remote_ip}\n'
 
 # Simulate recovery header on IPv6 (server must not change status):
 curl -6 -sD- https://example.com/ \
   -H 'Retry-Over-IPv6-Recovery: recovered; token="a1b2c3d4e5f6"' \
-  -o /dev/null
+  -o /dev/null \
+  -w 'remote_ip=%{remote_ip}\n'
 ```
 
 Check access logs for `503` responses that include `Retry-Over-IPv6` and for `Retry-Over-IPv6-Recovery` on
 IPv6 requests. Join on token off-box when estimating soft vs hard failures (see
 the draft’s measuring-outage section).
 
+### Caveat: `curl -6` and IPv4-mapped addresses
+
+On some hosts (notably macOS), `curl -6` can succeed via an **IPv4-mapped**
+IPv6 address such as `::ffff:192.0.2.10` instead of the published `AAAA`. That
+path is still IPv4 underneath. For Retry-Over-IPv6 testing:
+
+- Treat `::ffff:0:0/96` as **not** native IPv6 recovery.
+- Do not treat `curl -6` HTTP success alone as proof the recovery path used a
+  real `AAAA`.
+- Log the connected peer (`curl -w '%{remote_ip}\n'`, verbose connect lines, or
+  your client’s peer-address API) and compare it to the DNS `AAAA`.
+
+A client that forces a native `AF_INET6` connect to the `AAAA` (and fails with
+“no route to host” when the host has no IPv6) is a clearer negative check than
+`curl -6` alone.
+
+### Which address family wins (Happy Eyeballs)
+
+Address-family choice is decided by the client’s Happy Eyeballs connection race
+**before** any HTTP exchange. A `503` with `Retry-Over-IPv6` sits outside that
+race; curl and browsers do not retry over IPv6 on this signal today. curl gives
+IPv6 about a **200 ms** head start; if IPv6 has not connected by then, IPv4 may
+win even when IPv6 would eventually work.
+
+To watch the race on a dual-stack URL (strongest curl-only evidence of what
+actually connected):
+
+```bash
+# Timestamped connect attempts: IPv6 first, then IPv4 ~200 ms later if needed
+curl -v --trace-time -o /dev/null -s https://example.com/
+```
+
+Coarse per-family timing (separate transfers; each `time_connect` includes DNS
+and does **not** reproduce the concurrent Happy Eyeballs race):
+
+```bash
+curl -6 -so /dev/null -w 'ipv6 time_connect=%{time_connect}\n' https://example.com/
+curl -4 -so /dev/null -w 'ipv4 time_connect=%{time_connect}\n' https://example.com/
+```
+
+If IPv6 `time_connect` is slower than IPv4 by more than the client’s IPv6
+head-start, that difference **may help explain** why IPv4 was selected. Prefer
+the dual-stack `--trace-time` trace above, or `happy.py` below, as stronger
+evidence of actual connection behavior.
+
 ### Dual-stack connect times (`scripts/happy.py`)
 
-HTTP checks above do not explain **which address family Happy Eyeballs picks**
-before any HTTP exchange. For that, use the portable probe
-[`scripts/happy.py`](../scripts/happy.py) (Python 3, stdlib only — no compile
-or install). It reimplements the core measurement metric of
+For a clearer A/AAAA connect matrix than a single curl race, use the portable
+probe [`scripts/happy.py`](../scripts/happy.py) (Python 3, stdlib only — no
+compile or install). It reimplements the core measurement metric of
 [vbajpai/happy](https://github.com/vbajpai/happy): staggered concurrent TCP
 `connect()` timing to every A/AAAA. DNS resolution duration is **shown** but
 **not** included in connect timings.
@@ -270,17 +317,16 @@ timings it prints informative Connection Attempt Delay (CAD) projections
 ```bash
 python3 scripts/happy.py -h   # options + short manual with examples
 
-# Compare dual-stack connect times (e.g. issue #8-style diagnosis):
+# Compare dual-stack connect times (e.g. ipv6forum.com vs whynoipv6.com):
 python3 scripts/happy.py -acs -p 443 ipv6forum.com whynoipv6.com
 
 # Also time AF_INET vs AF_INET6 getaddrinfo separately (RESOLVE.4 / RESOLVE.6 with -m):
 python3 scripts/happy.py -acs --dns-detail -p 443 ipv6forum.com
 ```
 
-If IPv6 TCP connect is slower than IPv4 by more than the client’s IPv6
-head-start, Happy Eyeballs may still select IPv4 even when IPv6 works — which
-is when operators and users see `503` + `Retry-Over-IPv6` on a dual-stack path.
-Keep the `curl -4` / `curl -6` checks for the HTTP signal itself.
+Keep the `curl -4` / `curl -6` checks above for the HTTP signal itself; use
+`--trace-time` or `happy.py` when diagnosing why HE picked IPv4 (treat separate
+`time_connect` runs as a coarse hint only).
 
 ## Operational checklist
 
