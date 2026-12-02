@@ -7,7 +7,7 @@ workgroup = "HTTP Working Group"
 keyword = ["IPv6", "IPv4", "HTTP", "retry", "dual-stack", "Happy Eyeballs"]
 consensus = true
 
-date = 2026-11-25
+date = 2026-12-01
 
 [seriesInfo]
 name = "Internet-Draft"
@@ -307,100 +307,6 @@ include a response body explaining the IPv4 outage for human readers and for
 logging by generic HTTP clients. Aware clients MUST key retry behavior on
 `Retry-Over-IPv6: ?1`, not on the `503` status alone (see (#retry-over-ipv6)
 and (#client-requirements)).
-
-# Design Alternatives Considered {#design-alternatives}
-
-This section is informative. It summarizes approaches considered for signaling
-planned IPv4 unavailability and explains why this document uses `503 Service
-Unavailable` with `Retry-Over-IPv6` and related fields, plus Problem Details
-with a registered type URI.
-
-## New Status Code (5NN / 566)
-
-Earlier revisions of this document proposed a new 5xx status code (`5NN`, with
-interim tests using `566`) analogous to `505 HTTP Version Not Supported`
-(Section 15.6.6 of [@!RFC9110]): refuse to complete the request on the path
-characteristic the client used (here, IPv4). A dedicated code would appear as a
-distinct bucket in status-only metrics (for example Prometheus label
-`status="566"`).
-
-HTTP status codes are a scarce, generic resource (Section 16.2.2 of
-[@!RFC9110]). They are potentially applicable to any resource, not one
-operational practice. Where the primary deployment is closed or
-operator-controlled and only aware clients change behavior, registering a new
-code mainly for log or dashboard convenience puts unreasonable pressure on the
-status code registry. Unaware clients treat an unrecognized 5xx as `500
-Internal Server Error` and still do not switch address family. Aware clients
-need the header-defined retry semantics either way. This document therefore
-does **not** register a new status code.
-
-## Existing 503 with Retry-After Only
-
-`503 Service Unavailable` with `Retry-After` (Sections 15.6.4 and 10.2.3 of
-[@!RFC9110]) tells the client to wait, then make a follow-up request. That
-encodes delay-then-retry on the same path, not an immediate switch to IPv6.
-Using `Retry-After` as the IPv6-retry or outage-end signal teaches the wrong
-behavior. This document uses `IPv4-Unavailable-Until` for the planned IPv4
-window and keeps `Retry-After` optional only for legacy clients that wait on
-IPv4 (see (#ipv4-unavailable-until)).
-
-## Existing 500 with Descriptive Body Only
-
-`500 Internal Server Error` with a human-readable body does not provide
-structured address-family retry semantics. It also misframes an intentional
-policy as an unexpected server fault. Bodies alone are a poor machine trigger:
-clients often decide retry policy before parsing content, and operators also
-need HTML or plain text for browsers.
-
-## Dedicated Media Type without Headers
-
-A media type such as `application/ipv4-unavailable+json` could carry structured
-fields in the body. Content-Type identifies the format of the representation; it
-does not by itself trigger protocol behavior. Many clients act on status and
-header fields before reading a body; bodies may be empty, stripped, or not
-buffered. Human-facing `text/html` responses would lose machine signaling unless
-JSON were mandatory. Recovery telemetry still needs a request header to echo a
-token. This document therefore keeps response headers as the control plane and
-uses `application/problem+json` with a registered problem `type` URI for
-API-oriented bodies (see (#response-body)), rather than minting a dedicated
-media type.
-
-## Redirect (3xx) {#alt-3xx-redirect}
-
-A `3xx` (Redirection) response with a `Location` URI (Section 15.4 of
-[@!RFC9110]) is a poor fit. There is no standard URI flag meaning "resolve this
-name for IPv6 only" on a dual-stack hostname; redirecting to the same name risks
-an infinite loop or repeated IPv4 selection under Happy Eyeballs. Redirecting to
-a distinct IPv6-only-reachable hostname requires DNS and certificate operations
-that remain optional for human messaging in the body, not a prerequisite for
-machine retry of the same target URI. For IPv4-only clients, a redirect to an
-IPv6-only name typically becomes a connection or name-resolution failure rather
-than a stable HTTP error with a representation.
-
-## Misdirected Request (421) {#alt-421}
-
-`421 Misdirected Request` (Section 15.5.20 of [@!RFC9110]) rejects a request
-when connection context is inappropriate and allows retry on a different
-connection. It is defined for HTTP origin routing and connection coalescing
-(Section 7.4 of [@!RFC9110]), not for intentional IPv4 path withdrawal.
-Reusing it risks confusion with existing HTTP/2 deployments and still requires
-IPv6-specific header fields.
-
-## Chosen Approach
-
-This document uses:
-
-* **`503 Service Unavailable`** as the status code (already registered;
-  maps cleanly in many stacks, including gRPC HTTP-to-RPC mapping);
-* **`Retry-Over-IPv6: ?1`** as the mandatory machine trigger for address-family
-  retry;
-* optional **`IPv4-Unavailable-Until`**, **`Retry-Over-IPv6-Token`**, and
-  **`Retry-Over-IPv6-Recovery`** for window and soft/hard failure telemetry; and
-* **`application/problem+json`** with a registered problem type URI for
-  machine-readable bodies, without a new status code or dedicated media type.
-
-Aware clients MUST NOT treat every `503` as an IPv4-unavailability signal ---
-only those with `Retry-Over-IPv6: ?1` on an IPv4 connection.
 
 # Using 503 for Planned IPv4 Unavailability {#using-503}
 
@@ -1016,6 +922,51 @@ to initiate a native IPv6 retry even when dual-stack is reported at the API
 layer. Implementations SHOULD present the response body explanation to the user;
 operators SHOULD not assume all "IPv4" clients can switch address families.
 
+## HTTP Versions {#http-versions}
+
+No change to the on-the-wire status code or header field definitions is required
+across HTTP versions. The signal remains **request-scoped** as in (#using-503).
+What differs by HTTP version is mainly how clients manage the IPv4 connection
+when preparing the IPv6 retry:
+
+* **HTTP/1.1** --- An IPv4-unavailability response typically corresponds to one
+  request on a single TCP connection. The client closes that IPv4 connection
+  before retrying over IPv6, as described in (#connection-lifecycle).
+* **HTTP/2** --- The signal still applies to the logical request on the stream
+  that received it, not to every stream by HTTP semantics. A client SHOULD
+  stop issuing new requests on that IPv4 HTTP/2 connection and SHOULD close or
+  abandon the connection before opening an IPv6 connection for the retry;
+  closing the connection may affect other streams still in flight, which the
+  client MAY allow to drain or MAY cancel per local policy.
+* **HTTP/3** --- The same request-scoped meaning and connection-management
+  guidance apply on a QUIC connection to the authority. HTTP/3 is a separate
+  transport from HTTP/1.1 or HTTP/2 over TCP; a client MAY hold concurrent
+  connections of different HTTP versions and address families. A signal
+  received on an IPv4 QUIC connection does not automatically invalidate an
+  existing IPv6 HTTP/3 connection, but the client MUST still apply
+  (#ipv6-retry) when the logical request attempt that received the signal has
+  not yet succeeded over IPv6.
+
+Clients that discover HTTP/3 via `Alt-Svc` or similar mechanisms on an IPv4
+connection still need to evaluate `Retry-Over-IPv6` before treating the
+request as a general failure.
+
+## gRPC and Other HTTP APIs {#grpc-and-other-http-apis}
+
+gRPC over HTTP maps response status codes to RPC status when the `grpc-status`
+header is absent ([@?GRPC-HTTP-MAPPING]). That table maps `503 Service
+Unavailable` (and selected gateway timeouts and overload responses) to
+`UNAVAILABLE`. Implementations that support this document SHOULD inspect
+`Retry-Over-IPv6` on the HTTP response before aggregating multi-address
+connection errors or applying same-path retry, so that an IPv4 policy signal is
+not confused with IPv6 connectivity failure or ordinary overload.
+
+Suggested error text for logs: "IPv4 unavailable until \<date\>; retry over
+IPv6."
+
+Retry policies SHOULD retry over IPv6 when `Retry-Over-IPv6: ?1` is present,
+not blindly retry the same address list.
+
 # Server and Operational Considerations {#server-and-operational-considerations}
 
 ## When to Send the Signal {#when-to-send-signal}
@@ -1027,6 +978,13 @@ The responding entity SHOULD send `503` with `Retry-Over-IPv6: ?1` when:
 * The request was received over IPv4 on the client-facing path; and
 * For non-idempotent methods, duplicate processing of an IPv6 retry is
   acceptable or prevented (see (#idempotent-methods)).
+
+Servers SHOULD emit the same IPv4-unavailability signaling on every HTTP
+version they expose (HTTP/1.1, HTTP/2, and HTTP/3). On HTTP/2 and HTTP/3,
+servers SHOULD emit the signal on every IPv4 connection that receives a
+request during an outage, not only on the first stream or request on that
+connection, so each logical request that needs an IPv6 retry can observe the
+header (see (#http-versions)).
 
 The responding entity MAY omit this signal for requests received on the IPv4 loopback interface --- for
 example, when the client-facing connection uses addresses in `127.0.0.0/8`
@@ -1242,56 +1200,17 @@ unguessable, short-lived, and loggable without affinity to the issuing server.
 
 # Application Protocol Considerations
 
-This section is informative.
+This section is informative. Normative HTTP-version and gRPC client behavior is
+specified in (#http-versions) and (#grpc-and-other-http-apis) under
+(#client-requirements). Server emission across HTTP versions is specified in
+(#when-to-send-signal).
 
-## HTTP Versions {#http-versions}
-
-No change to the on-the-wire status code or header field definitions is required
-across HTTP versions. The signal remains **request-scoped** as in (#using-503).
-What differs by HTTP version is mainly how clients manage the IPv4 connection
-when preparing the IPv6 retry:
-
-* **HTTP/1.1** --- An IPv4-unavailability response typically corresponds to one
-  request on a single TCP connection. The client closes that IPv4 connection
-  before retrying over IPv6, as described in (#connection-lifecycle).
-* **HTTP/2** --- The signal still applies to the logical request on the stream
-  that received it, not to every stream by HTTP semantics. A client SHOULD
-  stop issuing new requests on that IPv4 HTTP/2 connection and SHOULD close or
-  abandon the connection before opening an IPv6 connection for the retry;
-  closing the connection may affect other streams still in flight, which the
-  client MAY allow to drain or MAY cancel per local policy. Servers SHOULD emit
-  the signal on every IPv4 HTTP/2 connection that receives a request during an
-  outage, not only on the first stream, so each logical request that needs an
-  IPv6 retry can observe the header.
-* **HTTP/3** --- The same request-scoped meaning and connection-management
-  guidance apply on a QUIC connection to the authority. HTTP/3 is a separate
-  transport from HTTP/1.1 or HTTP/2 over TCP; a client MAY hold concurrent
-  connections of different HTTP versions and address families. A signal
-  received on an IPv4 QUIC connection does not automatically invalidate an
-  existing IPv6 HTTP/3 connection, but the client MUST still apply
-  (#ipv6-retry) when the logical request attempt that received the signal has
-  not yet succeeded over IPv6.
-
-Clients that discover HTTP/3 via `Alt-Svc` or similar mechanisms on an IPv4
-connection still need to evaluate `Retry-Over-IPv6` before treating the
-request as a general failure. Operators SHOULD configure load balancers and
-origins to emit the same signaling on all HTTP versions they expose.
-
-## gRPC and Other HTTP APIs {#grpc-and-other-http-apis}
-
-gRPC over HTTP maps response status codes to RPC status when the `grpc-status`
-header is absent ([@?GRPC-HTTP-MAPPING]). That table maps `503 Service
-Unavailable` (and selected gateway timeouts and overload responses) to
-`UNAVAILABLE`. Implementations that support this document SHOULD inspect
-`Retry-Over-IPv6` on the HTTP response before aggregating multi-address
-connection errors or applying same-path retry, so that an IPv4 policy signal is
-not confused with IPv6 connectivity failure or ordinary overload.
-
-Suggested error text for logs: "IPv4 unavailable until \<date\>; retry over
-IPv6."
-
-Retry policies SHOULD retry over IPv6 when `Retry-Over-IPv6: ?1` is present,
-not blindly retry the same address list.
+Across HTTP/1.1, HTTP/2, and HTTP/3, the on-the-wire status code and header
+field definitions are unchanged; connection management for the IPv6 retry
+differs mainly by multiplexing and transport. gRPC and similar HTTP APIs map
+`503` to application-level unavailable statuses; implementations that support
+this document honor `Retry-Over-IPv6` before treating multi-address failures as
+hard errors (see (#grpc-and-other-http-apis)).
 
 # Deployment Models
 
@@ -1481,6 +1400,107 @@ status SHOULD treat the edge hop as recovered for address-family purposes and
 still investigate the application or dependency failure. They SHOULD NOT
 conclude IPv6-only migration is complete from edge recovery metrics alone when
 internal paths were not exercised.
+
+# Appendix: Design Alternatives Considered {#design-alternatives}
+
+This appendix is informative. It summarizes approaches considered for signaling
+planned IPv4 unavailability and explains why this document uses `503 Service
+Unavailable` with `Retry-Over-IPv6` and related fields, plus Problem Details
+with a registered type URI.
+
+## New Status Code (5NN / 566)
+
+Earlier revisions of this document proposed a new 5xx status code (`5NN`, with
+interim tests using `566`) analogous to `505 HTTP Version Not Supported`
+(Section 15.6.6 of [@!RFC9110]): refuse to complete the request on the path
+characteristic the client used (here, IPv4). A dedicated code would appear as a
+distinct bucket in status-only metrics (for example Prometheus label
+`status="566"`).
+
+HTTP status codes are a scarce, generic resource (Section 16.2.2 of
+[@!RFC9110]). They are potentially applicable to any resource, not one
+operational practice. Where the primary deployment is closed or
+operator-controlled and only aware clients change behavior, registering a new
+code mainly for log or dashboard convenience puts unreasonable pressure on the
+status code registry. Unaware clients treat an unrecognized 5xx as `500
+Internal Server Error` and still do not switch address family. Aware clients
+need the header-defined retry semantics either way. This document therefore
+does **not** register a new status code.
+
+## Existing 503 with Retry-After Only
+
+`503 Service Unavailable` with `Retry-After` (Sections 15.6.4 and 10.2.3 of
+[@!RFC9110]) tells the client to wait, then make a follow-up request. That
+encodes delay-then-retry on the same path, not an immediate switch to IPv6.
+Using `Retry-After` as the IPv6-retry or outage-end signal teaches the wrong
+behavior. This document uses `IPv4-Unavailable-Until` for the planned IPv4
+window and keeps `Retry-After` optional only for legacy clients that wait on
+IPv4 (see (#ipv4-unavailable-until)).
+
+## Existing 500 with Descriptive Body Only
+
+`500 Internal Server Error` with a human-readable body does not provide
+structured address-family retry semantics. It also misframes an intentional
+policy as an unexpected server fault. Bodies alone are a poor machine trigger:
+clients often decide retry policy before parsing content, and operators also
+need HTML or plain text for browsers.
+
+## Dedicated Media Type without Headers
+
+A media type such as `application/ipv4-unavailable+json` could carry structured
+fields in the body. Content-Type identifies the format of the representation; it
+does not by itself trigger protocol behavior. Many clients act on status and
+header fields before reading a body; bodies may be empty, stripped, or not
+buffered. Human-facing `text/html` responses would lose machine signaling unless
+JSON were mandatory. Recovery telemetry still needs a request header to echo a
+token. This document therefore keeps response headers as the control plane and
+uses `application/problem+json` with a registered problem `type` URI for
+API-oriented bodies (see (#response-body)), rather than minting a dedicated
+media type.
+
+## Redirect (3xx) {#alt-3xx-redirect}
+
+A `3xx` (Redirection) response with a `Location` URI (Section 15.4 of
+[@!RFC9110]) is a poor fit. There is no standard URI flag meaning "resolve this
+name for IPv6 only" on a dual-stack hostname; redirecting to the same name risks
+an infinite loop or repeated IPv4 selection under Happy Eyeballs. Redirecting to
+a distinct IPv6-only-reachable hostname requires DNS and certificate operations
+that remain optional for human messaging in the body, not a prerequisite for
+machine retry of the same target URI. For IPv4-only clients, a redirect to an
+IPv6-only name typically becomes a connection or name-resolution failure rather
+than a stable HTTP error with a representation.
+
+## Misdirected Request (421) {#alt-421}
+
+`421 Misdirected Request` (Section 15.5.20 of [@!RFC9110]) rejects a request
+when connection context is inappropriate and allows retry on a different
+connection. It is defined for HTTP origin routing and connection coalescing
+(Section 7.4 of [@!RFC9110]), not for intentional IPv4 path withdrawal.
+Reusing it risks confusion with existing HTTP/2 deployments and still requires
+IPv6-specific header fields.
+
+## Chosen Approach
+
+This document uses:
+
+* **`503 Service Unavailable`** as the status code (already registered;
+  maps cleanly in many stacks, including gRPC HTTP-to-RPC mapping);
+* **`Retry-Over-IPv6: ?1`** as the mandatory machine trigger for address-family
+  retry;
+* optional **`IPv4-Unavailable-Until`**, **`Retry-Over-IPv6-Token`**, and
+  **`Retry-Over-IPv6-Recovery`** for window and soft/hard failure telemetry; and
+* **`application/problem+json`** with a registered problem type URI for
+  machine-readable bodies, without a new status code or dedicated media type.
+
+Aware clients key retry behavior on `Retry-Over-IPv6: ?1` on an IPv4
+connection (see (#client-requirements)), not on every `503`.
+
+# Acknowledgments {#acknowledgments}
+
+The authors thank the following people who contributed suggestions and
+editorial improvements to this document:
+
+* Sulabh Soneji
 
 <reference anchor="IETF71-IPV4-OUTAGE" target="https://web.archive.org/web/20111016062408/wiki.tools.isoc.org/IETF71_IPv4_Outage">
   <front>

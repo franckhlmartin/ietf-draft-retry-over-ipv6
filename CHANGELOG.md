@@ -9,7 +9,7 @@ Formatting-only edits are omitted unless they affect published semantics.
 
 ## [Unreleased]
 
-- **Build:** document date 2026-11-25 (clear idnits `DOC_DATE_IN_PAST`).
+- **Build:** document date 2026-12-01 (clear idnits `DOC_DATE_IN_PAST`).
 - **Recovery header (#2):** `Retry-Over-IPv6-Recovery` marks the IPv6 retry
   attempt (request header sent before the response); success is inferred from
   the response/status join. Align MUST/SHOULD; fix soft-failure example that
@@ -30,6 +30,10 @@ Formatting-only edits are omitted unless they affect published semantics.
   `https://iana.org/assignments/http-problem-types#ipv4-unavailable` instead
   of a `urn:ietf:params:problem:` URI. Clarify Item vs bare `sf-boolean`:
   parse as Item, ignore unrecognized parameters, do not string-match `?1`.
+- **Structure (#7):** Move normative HTTP/2, HTTP/3, and gRPC requirements into
+  Client/Server Requirements; leave Application Protocol Considerations
+  informative; move Design Alternatives to an appendix after Examples.
+- **Acknowledgments:** Add Sulabh Soneji.
 
 ## [draft-martin-retry-over-ipv6-05] - 2026-10-05
 
