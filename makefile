@@ -38,7 +38,8 @@ lint: $(DRAFT).xml
 		echo "idnits not found. Install with: npm install -g @ietf-tools/idnits"; \
 		exit 1; \
 	}
-	idnits $<
+	# Match datatracker-style checks (avoids normal-mode <bcp14> comment flood).
+	idnits -m submission $<
 
 clean:
 	rm -f draft-martin-retry-over-ipv6-*.xml draft-martin-retry-over-ipv6-*.txt draft-martin-retry-over-ipv6-*.html
