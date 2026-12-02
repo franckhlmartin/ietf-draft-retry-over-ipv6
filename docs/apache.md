@@ -113,14 +113,20 @@ chmod +x /var/www/cgi-bin/ipv4-unavailable.cgi
     </Directory>
 
     # Outage if IPV4_OUTAGE is set (manual override OR calendar day is the 6th).
+    # Public Internet default: also require Accept to include text/html so
+    # images/scripts/fonts (and webmail image fetches) stay available on IPv4.
+    # Controlled / measurement drills: drop the HTTP_ACCEPT condition to signal
+    # every method-ok IPv4 request.
     <If "%{env:IPV4_OUTAGE} -eq 1">
         RewriteEngine On
         RewriteCond %{ENV:IPV4_CLIENT} =1
         RewriteCond %{REQUEST_METHOD} ^(GET|HEAD|OPTIONS|PUT|DELETE)$
+        RewriteCond %{HTTP_ACCEPT} text/html [NC]
         RewriteRule ^ /cgi-bin/ipv4-unavailable.cgi [L]
     </If>
 
-    # Normal document root / proxy for IPv6 and when outage is off.
+    # Normal document root / proxy for IPv6, when outage is off, and for
+    # IPv4 subresources that skipped the HTML Accept gate above.
     DocumentRoot /var/www/html
     # ProxyPass /app http://127.0.0.1:8080/app
 </VirtualHost>
@@ -142,10 +148,12 @@ When you prefer not to run CGI/Lua, return `503` with a static body via
 ErrorDocument 503 /ipv4-unavailable.json
 
 # Assume IPV4_OUTAGE / IPV4_CLIENT are set as in section 2.
+# Drop the HTTP_ACCEPT line for controlled full-site signaling.
 <If "%{env:IPV4_OUTAGE} -eq 1">
     RewriteEngine On
     RewriteCond %{ENV:IPV4_CLIENT} =1
     RewriteCond %{REQUEST_METHOD} ^(GET|HEAD|OPTIONS|PUT|DELETE)$
+    RewriteCond %{HTTP_ACCEPT} text/html [NC]
     RewriteRule ^ - [R=503,L]
 </If>
 
@@ -181,6 +189,12 @@ function handle(r)
     local m = r.method
     if m ~= "GET" and m ~= "HEAD" and m ~= "OPTIONS"
        and m ~= "PUT" and m ~= "DELETE" then
+        return apache2.DECLINED
+    end
+    -- Public default: HTML documents only. For controlled full-site drills,
+    -- remove this Accept check.
+    local accept = r.headers_in["Accept"] or ""
+    if not string.find(string.lower(accept), "text/html", 1, true) then
         return apache2.DECLINED
     end
 
