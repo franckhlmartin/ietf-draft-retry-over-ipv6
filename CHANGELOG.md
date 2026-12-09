@@ -9,6 +9,8 @@ Formatting-only edits are omitted unless they affect published semantics.
 
 ## [Unreleased]
 
+- **Authors:** Add Sulabh Soneji as co-author (moved from Acknowledgments).
+
 ## [draft-martin-retry-over-ipv6-06] - 2026-12-02
 
 - **Happy Eyeballs:** Informative note that modest server-side IPv4 path
