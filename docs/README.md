@@ -234,6 +234,10 @@ Use a consistent timezone (prefer **UTC**) so every node in a fleet agrees on
 environments, or keep windows short and announced (see the draft’s intended
 deployment guidance).
 
+## Independent client implementations and experiments
+
+- [Go client and December 2026 interoperability results](go-client-interoperability.md): Independent Retry-over-IPv6 client implementation, five-site live interoperability observations, and reproducible tests.
+
 ## Verification
 
 ```bash

@@ -24,6 +24,13 @@ fullname = "Franck Martin"
 organization = "Peachymango.org"
   [author.address]
   email = "franck@peachymango.org"
+
+[[author]]
+initials = "S."
+surname = "Soneji"
+fullname = "Sulabh Soneji"
+  [author.address]
+  email = "sulabhpsoneji@gmail.com"
 %%%
 
 .# Abstract
@@ -1502,13 +1509,6 @@ This document uses:
 
 Aware clients key retry behavior on `Retry-Over-IPv6: ?1` on an IPv4
 connection (see (#client-requirements)), not on every `503`.
-
-# Acknowledgments {#acknowledgments}
-
-The authors thank the following people who contributed suggestions and
-editorial improvements to this document:
-
-* Sulabh Soneji
 
 <reference anchor="IETF71-IPV4-OUTAGE" target="https://web.archive.org/web/20111016062408/wiki.tools.isoc.org/IETF71_IPv4_Outage">
   <front>
