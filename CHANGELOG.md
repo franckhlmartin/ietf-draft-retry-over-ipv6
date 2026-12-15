@@ -9,7 +9,15 @@ Formatting-only edits are omitted unless they affect published semantics.
 
 ## [Unreleased]
 
-- **Authors:** Add Sulabh Soneji as co-author (moved from Acknowledgments).
+## [draft-martin-retry-over-ipv6-07] - 2026-12-14
+
+- **Docs:** Independent Go client interoperability observations from the
+  December 2026 planned IPv4-unavailability drill
+  (`docs/go-client-interoperability.md`).
+- **Acknowledgments:** Keep Sulabh Soneji in Acknowledgments (not a document
+  co-author).
+- **Build:** document date 2026-12-14.
+- Version bump to `-07`.
 
 ## [draft-martin-retry-over-ipv6-06] - 2026-12-02
 

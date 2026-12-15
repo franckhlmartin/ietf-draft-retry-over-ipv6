@@ -7,11 +7,11 @@ workgroup = "HTTP Working Group"
 keyword = ["IPv6", "IPv4", "HTTP", "retry", "dual-stack", "Happy Eyeballs"]
 consensus = true
 
-date = 2026-12-02
+date = 2026-12-14
 
 [seriesInfo]
 name = "Internet-Draft"
-value = "draft-martin-retry-over-ipv6-06"
+value = "draft-martin-retry-over-ipv6-07"
 # Intended RFC category (mmark → rfc@category="std"). Do not set stream here:
 # seriesInfo@stream is deprecated, and Datatracker has no stream yet for this
 # individual I-D (fix-mmark-xml strips rfc@submissionType for the same reason).
@@ -24,13 +24,6 @@ fullname = "Franck Martin"
 organization = "Peachymango.org"
   [author.address]
   email = "franck@peachymango.org"
-
-[[author]]
-initials = "S."
-surname = "Soneji"
-fullname = "Sulabh Soneji"
-  [author.address]
-  email = "sulabhpsoneji@gmail.com"
 %%%
 
 .# Abstract
@@ -73,8 +66,8 @@ the HTTP Working Group (httpbis).
 Source for this draft and an issue tracker can be found at
 https://github.com/franckhlmartin/ietf-draft-retry-over-ipv6.
 
-This revision (`-06`) no longer proposes a new HTTP status code. Planned IPv4
-unavailability is signaled with `503 Service Unavailable` and
+Since `-06`, this document no longer proposes a new HTTP status code. Planned
+IPv4 unavailability is signaled with `503 Service Unavailable` and
 `Retry-Over-IPv6: ?1`. Earlier revisions used a provisional `5NN` / `566`
 stand-in; that approach is discussed only as a design alternative.
 
@@ -1509,6 +1502,13 @@ This document uses:
 
 Aware clients key retry behavior on `Retry-Over-IPv6: ?1` on an IPv4
 connection (see (#client-requirements)), not on every `503`.
+
+# Acknowledgments {#acknowledgments}
+
+The authors thank the following people who contributed suggestions and
+editorial improvements to this document:
+
+* Sulabh Soneji
 
 <reference anchor="IETF71-IPV4-OUTAGE" target="https://web.archive.org/web/20111016062408/wiki.tools.isoc.org/IETF71_IPv4_Outage">
   <front>
