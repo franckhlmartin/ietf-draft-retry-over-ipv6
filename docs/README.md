@@ -316,7 +316,8 @@ compile or install). It reimplements the core measurement metric of
 
 This is a **measurement** tool, not an RFC 8305 / Happy Eyeballs v3 client. After
 timings it prints informative Connection Attempt Delay (CAD) projections
-(default **200 ms** as used by curl, **250 ms** as recommended by RFC 8305).
+(default **0 ms** for a simultaneous start, **200 ms** as used by curl,
+**250 ms** as recommended by RFC 8305).
 
 ```bash
 python3 scripts/happy.py -h   # options + short manual with examples
