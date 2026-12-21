@@ -27,7 +27,7 @@ DEFAULT_PORT = 80
 DEFAULT_QUERIES = 3
 DEFAULT_TIMEOUT_MS = 2000
 DEFAULT_DELAY_MS = 25
-DEFAULT_CAD_MS = (200, 250)  # curl typical head-start; RFC 8305 recommendation
+DEFAULT_CAD_MS = (0, 200, 250)  # no head-start; curl; RFC 8305 recommendation
 
 
 @dataclass
@@ -71,14 +71,16 @@ Manual
 ------
 This tool resolves each hostname with getaddrinfo(3), then measures TCP
 connection establishment time to every returned address using staggered
-non-blocking connect() calls. DNS duration is shown separately and is NOT
-included in connect timings (same metric boundary as vbajpai/happy).
+non-blocking connect() calls. Each sample is timed from that connect()
+start until the handshake finishes, including while later SYNs are still
+being staggered. DNS duration is shown separately and is NOT included in
+connect timings (same metric boundary as vbajpai/happy).
 
 It is a measurement aid for dual-stack / Happy Eyeballs diagnosis, not an
 RFC 8305 or Happy Eyeballs v3 client. After timings it prints informative
-projections for Connection Attempt Delay (CAD) values (default: 200 ms as
-used by curl, 250 ms as recommended by RFC 8305). OS address order may
-differ from browsers.
+projections for Connection Attempt Delay (CAD) values (default: 0 ms for
+a simultaneous start, 200 ms as used by curl, 250 ms as recommended by
+RFC 8305). OS address order may differ from browsers.
 
 Machine-readable format (-m)
 ----------------------------
@@ -202,7 +204,8 @@ See also: docs/README.md (Verification), https://github.com/vbajpai/happy
         metavar="ms",
         help=(
             "Connection Attempt Delay(s) for HE projections in ms "
-            f"(default: {', '.join(str(c) for c in DEFAULT_CAD_MS)}; repeatable)"
+            f"(default: {', '.join(str(c) for c in DEFAULT_CAD_MS)}; "
+            "0 = simultaneous start; repeatable)"
         ),
     )
     parser.add_argument(
@@ -234,6 +237,8 @@ See also: docs/README.md (Verification), https://github.com/vbajpai/happy
         parser.error("-d delay must be >= 0")
     if args.cad_ms is None:
         args.cad_ms = list(DEFAULT_CAD_MS)
+    if any(cad < 0 for cad in args.cad_ms):
+        parser.error("--cad must be >= 0")
 
     return args
 
@@ -393,6 +398,119 @@ def _start_connect(ep: EndpointResult) -> _PendingConnect | None:
     return pending
 
 
+def _drop_pending(
+    sel: selectors.BaseSelector,
+    sock_map: dict[int, _PendingConnect],
+    pending: _PendingConnect,
+) -> None:
+    fd = pending.sock.fileno()
+    try:
+        sel.unregister(pending.sock)
+    except Exception:
+        pass
+    try:
+        pending.sock.close()
+    except OSError:
+        pass
+    sock_map.pop(fd, None)
+
+
+def _complete_pending(pending: _PendingConnect) -> bool:
+    """Stamp a finished connect. Return True when the socket is done."""
+    if pending.done:
+        return True
+    try:
+        so_err = pending.sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
+    except OSError:
+        pending.result = None
+        pending.done = True
+        return True
+    if so_err == 0:
+        pending.result = now_us() - pending.t0
+        pending.done = True
+        return True
+    if so_err not in (errno.EINPROGRESS, errno.EWOULDBLOCK, errno.EAGAIN):
+        pending.result = None
+        pending.done = True
+        return True
+    return False
+
+
+def _expire_pending(
+    sel: selectors.BaseSelector,
+    sock_map: dict[int, _PendingConnect],
+    timeout_us: int,
+) -> None:
+    now = now_us()
+    for pending in list(sock_map.values()):
+        if pending.done:
+            _drop_pending(sel, sock_map, pending)
+            continue
+        if now - pending.t0 >= timeout_us:
+            pending.result = -timeout_us
+            pending.done = True
+            _drop_pending(sel, sock_map, pending)
+
+
+def _harvest_pending(
+    sel: selectors.BaseSelector,
+    sock_map: dict[int, _PendingConnect],
+    timeout_s: float,
+) -> None:
+    if not sock_map:
+        return
+    for key, _events in sel.select(timeout=max(0.0, timeout_s)):
+        pending = sock_map.get(key.fd)
+        if pending is None or pending.done:
+            continue
+        if _complete_pending(pending):
+            _drop_pending(sel, sock_map, pending)
+
+
+def _seconds_until_timeout(
+    sock_map: dict[int, _PendingConnect], timeout_us: int
+) -> float:
+    now = now_us()
+    remaining_us = min(
+        (pending.t0 + timeout_us) - now for pending in sock_map.values()
+    )
+    return max(0.0, remaining_us / 1_000_000.0)
+
+
+def _poll_pending(
+    sel: selectors.BaseSelector,
+    sock_map: dict[int, _PendingConnect],
+    timeout_us: int,
+    wait_s: float | None,
+) -> None:
+    """Harvest completions until wait_s elapses, or until every socket finishes.
+
+    wait_s is None after the last SYN of a round: keep polling until each
+    connect succeeds, fails, or reaches its own timeout.
+    """
+    deadline = None if wait_s is None else time.perf_counter() + max(0.0, wait_s)
+    while True:
+        _expire_pending(sel, sock_map, timeout_us)
+        if wait_s is None:
+            if not sock_map:
+                return
+            _harvest_pending(
+                sel, sock_map, _seconds_until_timeout(sock_map, timeout_us)
+            )
+            continue
+        remaining = deadline - time.perf_counter()
+        if remaining <= 0:
+            if sock_map:
+                _harvest_pending(sel, sock_map, 0.0)
+                _expire_pending(sel, sock_map, timeout_us)
+            return
+        if not sock_map:
+            time.sleep(remaining)
+            return
+        wait = min(remaining, _seconds_until_timeout(sock_map, timeout_us))
+        _harvest_pending(sel, sock_map, wait)
+
+
 def measure_endpoints(
     endpoints: list[EndpointResult],
     nqueries: int,
@@ -401,72 +519,42 @@ def measure_endpoints(
 ) -> None:
     """Stagger SYN starts across endpoints; collect nqueries samples each.
 
-    Within each round, start non-blocking connects to all endpoints with a
-    short delay between SYN starts (original happy behaviour), then wait via
-    selectors until each finishes or the timeout elapses. Elapsed time is
-    measured from each connect start only (DNS excluded).
+    Within each round, start non-blocking connects with a short delay between
+    SYN starts (original happy behaviour). Completions are harvested during
+    those delays, so each sample is the time from that connect() start until
+    the handshake finishes (DNS excluded).
     """
     timeout_us = timeout_ms * 1000
+    delay_s = delay_ms / 1000.0
     for round_i in range(nqueries):
         pending: list[_PendingConnect] = []
-        for i, ep in enumerate(endpoints):
-            if delay_ms and (i > 0 or round_i > 0):
-                time.sleep(delay_ms / 1000.0)
-            started = _start_connect(ep)
-            if started is None:
-                ep.times_us.append(None)
-            else:
+        sel = selectors.DefaultSelector()
+        sock_map: dict[int, _PendingConnect] = {}
+        try:
+            for i, ep in enumerate(endpoints):
+                if delay_ms and (i > 0 or round_i > 0):
+                    _poll_pending(sel, sock_map, timeout_us, delay_s)
+                started = _start_connect(ep)
+                if started is None:
+                    ep.times_us.append(None)
+                    continue
                 pending.append(started)
+                if started.done:
+                    continue
+                sel.register(started.sock, selectors.EVENT_WRITE)
+                sock_map[started.sock.fileno()] = started
+                _harvest_pending(sel, sock_map, 0.0)
+            _poll_pending(sel, sock_map, timeout_us, None)
+        finally:
+            for leftover in list(sock_map.values()):
+                if not leftover.done:
+                    leftover.result = -timeout_us
+                    leftover.done = True
+                _drop_pending(sel, sock_map, leftover)
+            sel.close()
 
-        open_pending = [p for p in pending if not p.done]
-        if open_pending:
-            sel = selectors.DefaultSelector()
-            sock_map: dict[int, _PendingConnect] = {}
-            for p in open_pending:
-                sel.register(p.sock, selectors.EVENT_WRITE)
-                sock_map[p.sock.fileno()] = p
-            deadline = time.perf_counter() + (timeout_ms / 1000.0)
-            try:
-                while sock_map:
-                    remaining = deadline - time.perf_counter()
-                    if remaining <= 0:
-                        break
-                    for key, _events in sel.select(timeout=remaining):
-                        p = sock_map.get(key.fd)
-                        if p is None or p.done:
-                            continue
-                        so_err = p.sock.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR)
-                        if so_err == 0:
-                            p.result = now_us() - p.t0
-                            p.done = True
-                        elif so_err not in (
-                            errno.EINPROGRESS,
-                            errno.EWOULDBLOCK,
-                            errno.EAGAIN,
-                        ):
-                            p.result = None
-                            p.done = True
-                        if p.done:
-                            try:
-                                sel.unregister(p.sock)
-                            except Exception:
-                                pass
-                            p.sock.close()
-                            sock_map.pop(key.fd, None)
-            finally:
-                for p in list(sock_map.values()):
-                    if not p.done:
-                        p.result = -timeout_us
-                        p.done = True
-                    try:
-                        sel.unregister(p.sock)
-                    except Exception:
-                        pass
-                    p.sock.close()
-                sel.close()
-
-        for p in pending:
-            p.ep.times_us.append(p.result)
+        for started in pending:
+            started.ep.times_us.append(started.result)
 
 
 def he_projection(
@@ -486,19 +574,25 @@ def he_projection(
     best_v6 = min(v6_ok)
     best_v4 = min(v4_ok)
     # IPv6 attempt starts at t=0; IPv4 at t=CAD. Winner is earliest completion.
+    # CAD=0 is a simultaneous start: the faster handshake wins.
     v6_done = best_v6
     v4_done = cad_ms * 1000 + best_v4
+    v4_label = (
+        f"v4={format_ms(best_v4)} ms"
+        if cad_ms == 0
+        else f"v4+CAD={format_ms(v4_done)} ms"
+    )
     if v6_done <= v4_done:
         margin_ms = (v4_done - v6_done) / 1000.0
         return (
             f"CAD={cad_ms} ms: IPv6 would typically win "
-            f"(v6={format_ms(best_v6)} ms vs v4+CAD={format_ms(v4_done)} ms; "
+            f"(v6={format_ms(best_v6)} ms vs {v4_label}; "
             f"margin {margin_ms:.3f} ms)"
         )
     margin_ms = (v6_done - v4_done) / 1000.0
     return (
         f"CAD={cad_ms} ms: IPv4 would typically win "
-        f"(v6={format_ms(best_v6)} ms vs v4+CAD={format_ms(v4_done)} ms; "
+        f"(v6={format_ms(best_v6)} ms vs {v4_label}; "
         f"IPv4 ahead by {margin_ms:.3f} ms)"
     )
 
