@@ -640,16 +640,32 @@ Implications for this document:
   over IPv6 MUST apply the IPv6 retry requirements in (#ipv6-retry); that
   behavior is an HTTP-layer extension beyond [@!RFC8305].
 
+Happy Eyeballs runs when a client establishes a new connection. Many HTTP
+clients then reuse that connection for later requests to the same authority.
+Happy Eyeballs does not run again for those reused requests. After a planned
+IPv4-unavailability window starts, the next request on a pooled IPv4
+connection can receive `503` with `Retry-Over-IPv6: ?1`. Connection
+management for that case is specified in (#http-versions).
+
+Section 5.2 of [@!RFC8305] allows caching of a previously successful address
+family, and [@?HEV3] allows sorting that prefers addresses the client used
+before. A later new connection can therefore try IPv4 first. After an aware
+client has observed the signal, the authority-wide IPv6 preference in
+(#client-requirements) applies to those later connections until
+`IPv4-Unavailable-Until` or the default period.
+
 #### Happy Eyeballs Specification Versions
 
 All published Happy Eyeballs specifications operate at connection establishment
 only. [@!RFC8305] (which obsoletes RFC 6555) defines parallel `A` and `AAAA`
 queries, address interleaving, a Connection Attempt Delay (recommended 250 ms),
-and caching of the successful address family (Section 5.2). Work on a Version 3
-algorithm adds SVCB/HTTPS resource records and QUIC/TCP interleaving ([@?HEV3])
-but still does not define HTTP status handling. None of these specifications
-treats an HTTP 4xx or 5xx response on one established connection as failure for
-other parallel connection attempts (Section 9.2 of [@!RFC8305]).
+and caching of the successful address family (Section 5.2). Version 3
+([@?HEV3]) adds SVCB/HTTPS resource records and QUIC/TCP interleaving, and
+states that mechanisms for managing connection pools or switching between
+established connections are out of scope. These specifications still do not
+define HTTP status handling. None of these specifications treats an HTTP 4xx
+or 5xx response on one established connection as failure for other parallel
+connection attempts (Section 9.2 of [@!RFC8305]; Section 11.2 of [@?HEV3]).
 
 Typical outcomes when IPv4 returns `503` with `Retry-Over-IPv6: ?1` during a Happy Eyeballs race:
 
@@ -955,9 +971,38 @@ when preparing the IPv6 retry:
   (#ipv6-retry) when the logical request attempt that received the signal has
   not yet succeeded over IPv6.
 
-Clients that discover HTTP/3 via `Alt-Svc` or similar mechanisms on an IPv4
-connection still need to evaluate `Retry-Over-IPv6` before treating the
-request as a general failure.
+Happy Eyeballs applies when a client establishes a new connection (see
+(#interaction-with-happy-eyeballs)). A request sent on a reused IPv4
+connection can receive `503` with `Retry-Over-IPv6: ?1` after a planned
+window starts. An aware client that fully receives that response SHOULD
+apply (#ipv6-retry) on that response. HTTP/2 PING ([@!RFC9113], Section 6.7)
+and QUIC path validation or idle timeout ([@?RFC9000]) remain the mechanisms
+for detecting a dead connection. This document does not set those timeouts.
+An aware client SHOULD act on a fully received IPv4-unavailability response
+without waiting for those timers.
+
+Clients that discover HTTP/3 via `Alt-Svc` ([@?RFC7838]), HTTPS records, or
+similar mechanisms on an IPv4 connection MUST evaluate `Retry-Over-IPv6` on
+the IPv4 response before treating the request as a general failure.
+`Alt-Svc` nominates a protocol, host, and port. It does not name an address
+family, and resolving the alternative host can again select IPv4. Opening a
+new HTTP/3 connection to the same origin over IPv4 does not satisfy
+(#ipv6-retry). After an aware client has applied the authority-wide IPv6
+preference in (#client-requirements), it SHOULD use IPv6 when connecting to
+that alternative service if IPv6 connectivity is available.
+
+This document does not require QUIC connection migration ([@?RFC9000],
+Section 9). The retry in (#ipv6-retry) is satisfied by opening a new IPv6
+connection, as in (#connection-lifecycle). A client MAY already be using
+IPv6 on an HTTP/3 connection after migration, including after acting on a
+QUIC `preferred_address` transport parameter that advertised an IPv6 server
+address ([@?RFC9000], Section 9.6). That connection does not receive the
+IPv4-unavailability signal. Operators counting IPv4 `503` responses during a
+drill SHOULD expect such clients to be absent from IPv4 signal logs.
+
+If IPv4 packets are lost and the client receives no HTTP response, this
+document's signal is not observed. The client then uses existing HTTP/2,
+HTTP/3, and QUIC liveness behavior to detect the failure.
 
 ## gRPC and Other HTTP APIs {#grpc-and-other-http-apis}
 
@@ -993,6 +1038,11 @@ servers SHOULD emit the signal on every IPv4 connection that receives a
 request during an outage, not only on the first stream or request on that
 connection, so each logical request that needs an IPv6 retry can observe the
 header (see (#http-versions)).
+
+On HTTP/2 and HTTP/3, a server MAY send a GOAWAY frame ([@!RFC9113],
+[@!RFC9114]) after it begins returning the signal on an IPv4 connection, so
+that clients stop opening new streams on that connection. GOAWAY does not
+replace `Retry-Over-IPv6` on each response.
 
 The responding entity MAY omit this signal for requests received on the IPv4 loopback interface --- for
 example, when the client-facing connection uses addresses in `127.0.0.0/8`
@@ -1215,10 +1265,13 @@ specified in (#http-versions) and (#grpc-and-other-http-apis) under
 
 Across HTTP/1.1, HTTP/2, and HTTP/3, the on-the-wire status code and header
 field definitions are unchanged; connection management for the IPv6 retry
-differs mainly by multiplexing and transport. gRPC and similar HTTP APIs map
-`503` to application-level unavailable statuses; implementations that support
-this document honor `Retry-Over-IPv6` before treating multi-address failures as
-hard errors (see (#grpc-and-other-http-apis)).
+differs mainly by multiplexing and transport. Pooled IPv4 connections,
+`Alt-Svc` discovery of HTTP/3, and optional QUIC migration are discussed in
+(#http-versions). Happy Eyeballs remains a connection-establishment
+algorithm (see (#interaction-with-happy-eyeballs)). gRPC and similar HTTP
+APIs map `503` to application-level unavailable statuses; implementations
+that support this document honor `Retry-Over-IPv6` before treating
+multi-address failures as hard errors (see (#grpc-and-other-http-apis)).
 
 # Deployment Models
 
@@ -1509,6 +1562,7 @@ The authors thank the following people who contributed suggestions and
 editorial improvements to this document:
 
 * Sulabh Soneji
+* Yunpeng Li
 
 <reference anchor="IETF71-IPV4-OUTAGE" target="https://web.archive.org/web/20111016062408/wiki.tools.isoc.org/IETF71_IPv4_Outage">
   <front>
@@ -1593,16 +1647,22 @@ editorial improvements to this document:
   </front>
 </reference>
 
-<reference anchor="HEV3" target="https://datatracker.ietf.org/doc/html/draft-pauly-happy-happyeyeballs-v3-00">
+<reference anchor="HEV3" target="https://datatracker.ietf.org/doc/html/draft-ietf-happy-happyeyeballs-v3-06">
   <front>
-    <title>Happy Eyeballs Version 3: Better Connectivity Using Concurrency and Protocol Negotiation</title>
+    <title>Happy Eyeballs Version 3: Better Connectivity Using Concurrency</title>
     <author initials="T." surname="Pauly" fullname="Tommy Pauly">
       <organization>Apple Inc.</organization>
     </author>
     <author initials="D." surname="Schinazi" fullname="David Schinazi">
-      <organization>Apple Inc.</organization>
+      <organization>Google LLC</organization>
     </author>
-    <date year="2024"/>
+    <author initials="N." surname="Jaju" fullname="Nidhi Jaju">
+      <organization>Google LLC</organization>
+    </author>
+    <author initials="K." surname="Ishibashi" fullname="Kenichi Ishibashi">
+      <organization>Google LLC</organization>
+    </author>
+    <date year="2026" month="November"/>
   </front>
 </reference>
 

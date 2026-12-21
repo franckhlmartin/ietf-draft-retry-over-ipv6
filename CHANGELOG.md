@@ -9,6 +9,15 @@ Formatting-only edits are omitted unless they affect published semantics.
 
 ## [Unreleased]
 
+- **Happy Eyeballs and HTTP versions (#24):** Document that a reused IPv4
+  connection can deliver `503` + `Retry-Over-IPv6` after a planned window
+  starts, without a new Happy Eyeballs race. Require evaluation of the signal
+  before treating Alt-Svc HTTP/3 discovery as recovery. Note that QUIC
+  migration and `preferred_address` are optional and can hide IPv4 signal
+  counts. Do not define HTTP/2 PING or QUIC probe timeouts. Update the HEV3
+  reference to `draft-ietf-happy-happyeyeballs-v3-06`.
+- **Acknowledgments:** Add Yunpeng Li.
+
 ## [draft-martin-retry-over-ipv6-07] - 2026-12-14
 
 - **Docs:** Independent Go client interoperability observations from the
